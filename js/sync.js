@@ -1,11 +1,11 @@
-/* ===== 荷包記 · sync.js — 裝置同步（同步碼，免登入）=====
-   雲端只存一份加密前的 JSON，以隨機「同步碼」作鑰匙；
-   兩部裝置輸入同一組碼即可互通。合併以 id + updatedAt 為準。 */
+/* ===== 荷包記 · sync.js — 裝置同步（GitHub 私有 Gist）=====
+   一部裝置建立備份，另一部貼上同一組「權杖 + 備份 ID」即可互通。
+   合併以 id + updatedAt 為準，刪除以 tombstone 傳播。 */
 (function (global) {
   'use strict';
 
-  const ROOT = 'https://kvdb.io/';
-  const DATA_KEY = 'ledger';
+  const API = 'https://api.github.com';
+  const FILE = 'wallet-book.json';
   let busy = false;
   let status = 'off';
   let lastErr = '';
@@ -13,13 +13,14 @@
   let lastPullAt = 0;
 
   function cfg() { return Store.get().settings; }
-  function cloud() {
-    if (!cfg().cloud) cfg().cloud = { code: '', lastSync: 0, auto: true };
-    if (cfg().cloud.auto === undefined) cfg().cloud.auto = true;
-    return cfg().cloud;
+  function syncCfg() {
+    if (!cfg().sync) cfg().sync = { token: '', gistId: '', auto: true };
+    if (cfg().sync.auto === undefined) cfg().sync.auto = true;
+    return cfg().sync;
   }
-  function configured() { return !!cloud().code; }
-  function code() { return cloud().code; }
+  function configured() { return !!(syncCfg().token && syncCfg().gistId); }
+  function hasToken() { return !!syncCfg().token; }
+  function code() { return syncCfg().gistId || ''; }
 
   function setStatus(s, msg) {
     status = s;
@@ -27,161 +28,198 @@
     if (global.UI && UI.updateSyncDot) UI.updateSyncDot(s);
   }
 
-  function url() { return ROOT + encodeURIComponent(cloud().code) + '/' + DATA_KEY; }
-
-  /* 建立一組新的同步碼（伺服器產生） */
-  async function createCode() {
-    const res = await fetch(ROOT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'email=wallet-book@example.com'
-    });
-    if (!res.ok) throw new Error('建立同步碼失敗（HTTP ' + res.status + '）');
-    const id = (await res.text()).trim();
-    if (!/^[A-Za-z0-9_-]{10,64}$/.test(id)) throw new Error('伺服器回應不正確');
-    const c = cloud();
-    c.code = id;
-    c.lastSync = 0;
-    Store.save({ silent: true });
-    return id;
+  function headers() {
+    return {
+      'Authorization': 'Bearer ' + syncCfg().token,
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    };
   }
 
-  /* 上傳（覆寫雲端） */
+  function payload() {
+    const db = Store.get();
+    return JSON.stringify({
+      app: 'wallet-book',
+      version: 3,
+      savedAt: Date.now(),
+      data: db
+    });
+  }
+
+  function parseBody(text) {
+    const obj = JSON.parse(text);
+    if (obj && obj.data && Array.isArray(obj.data.txns)) return obj.data;
+    if (obj && Array.isArray(obj.txns)) return obj;
+    return null;
+  }
+
+  /* 建立一個新的私有 Gist，並立即上傳目前資料 */
+  async function createGist() {
+    const t = syncCfg().token;
+    if (!t) throw new Error('請先貼上 GitHub 權杖');
+    const res = await fetch(API + '/gists', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({
+        description: '荷包記同步備份 ' + new Date().toISOString().slice(0, 10),
+        public: false,
+        files: { [FILE]: { content: payload() } }
+      })
+    });
+    if (res.status === 401) throw new Error('權杖無效或已過期');
+    if (!res.ok) throw new Error('建立備份失敗（HTTP ' + res.status + '）');
+    const g = await res.json();
+    syncCfg().gistId = g.id;
+    syncCfg().lastSync = Date.now();
+    Store.save({ silent: true });
+    return g.id;
+  }
+
+  /* 上傳（覆寫 Gist 內的檔案） */
   async function push(opts) {
     opts = opts || {};
-    if (!configured()) return { ok: false, msg: '尚未建立同步碼' };
+    if (!configured()) return { ok: false, msg: '尚未連接同步' };
     if (busy) return { ok: false, msg: '正在同步中' };
     if (!navigator.onLine) { setStatus('off'); return { ok: false, msg: '目前離線' }; }
     busy = true;
     setStatus('busy');
     try {
-      const payload = Store.get();
-      const res = await fetch(url(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+      const res = await fetch(API + '/gists/' + syncCfg().gistId, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ files: { [FILE]: { content: payload() } } })
       });
+      if (res.status === 401) throw new Error('權杖無效或已過期');
+      if (res.status === 404) throw new Error('找不到備份，可能已被刪除');
       if (!res.ok) throw new Error('上傳失敗（HTTP ' + res.status + '）');
-      cloud().lastSync = Date.now();
+      syncCfg().lastSync = Date.now();
       Store.save({ silent: true });
       busy = false;
       setStatus('ok');
-      if (!opts.quiet) { UI.toast('已同步到雲端'); UI.render(); }
+      if (!opts.quiet) { UI.toast('已同步'); UI.render(); }
       return { ok: true, msg: '已同步' };
     } catch (e) {
       busy = false;
       setStatus('err', e.message);
-      if (!opts.quiet) UI.toast('同步失敗：' + e.message, 3000);
+      if (!opts.quiet) UI.toast('同步失敗：' + e.message, 3200);
       return { ok: false, msg: e.message };
     }
   }
 
-  /* 下載並合併（雲端沒有資料時視為成功） */
+  /* 下載並合併 */
   async function pull(opts) {
     opts = opts || {};
-    if (!configured()) return { ok: false, msg: '尚未建立同步碼' };
+    if (!configured()) return { ok: false, msg: '尚未連接同步' };
     if (!navigator.onLine) return { ok: false, msg: '目前離線' };
     try {
-      const res = await fetch(url() + '?t=' + Date.now(), { cache: 'no-store' });
-      if (res.status === 404 || res.status === 204) { lastPullAt = Date.now(); return { ok: true, empty: true, msg: '雲端尚未有資料' }; }
+      const res = await fetch(API + '/gists/' + syncCfg().gistId + '?t=' + Date.now(), {
+        headers: headers(), cache: 'no-store'
+      });
+      if (res.status === 401) return { ok: false, msg: '權杖無效或已過期' };
+      if (res.status === 404) return { ok: false, msg: '找不到備份' };
       if (!res.ok) return { ok: false, msg: '讀取失敗（HTTP ' + res.status + '）' };
-      const text = await res.text();
-      if (!text || text === 'null' || text === '') { lastPullAt = Date.now(); return { ok: true, empty: true }; }
-      const obj = JSON.parse(text);
-      if (!obj || !Array.isArray(obj.txns)) return { ok: false, msg: '雲端資料格式不正確' };
+      const g = await res.json();
+      const file = g.files && g.files[FILE];
+      let text = file && file.content;
+      if (file && file.truncated && file.raw_url) {
+        const raw = await fetch(file.raw_url, { headers: { 'Authorization': 'Bearer ' + syncCfg().token } });
+        text = await raw.text();
+      }
+      if (!text) return { ok: true, empty: true };
+      const remote = parseBody(text);
+      if (!remote) return { ok: false, msg: '備份格式不正確' };
       const before = Store.get().txns.length;
-      Store.replace(DBmerge.mergeData(Store.get(), obj));
+      Store.replace(DBmerge.mergeData(Store.get(), remote));
       Store.save({ silent: true });
       lastPullAt = Date.now();
       setStatus('ok');
-      if (!opts.quiet) {
-        const added = Math.max(0, Store.get().txns.length - before);
-        UI.toast(added ? '已取回 ' + added + ' 筆新記錄' : '已是最新');
-        UI.render();
-      }
-      return { ok: true, added: Math.max(0, Store.get().txns.length - before) };
+      const added = Math.max(0, Store.get().txns.length - before);
+      if (!opts.quiet) { UI.toast(added ? '已取回 ' + added + ' 筆新記錄' : '已是最新'); UI.render(); }
+      return { ok: true, added: added };
     } catch (e) {
       setStatus('err', e.message);
       return { ok: false, msg: e.message || '讀取失敗' };
     }
   }
 
-  /* 立即雙向同步：先合併雲端，再把本地推上去 */
   async function sync(opts) {
     opts = opts || {};
     const p = await pull({ quiet: true });
-    if (!p.ok) { if (!opts.quiet) UI.toast('同步失敗：' + p.msg, 3000); return p; }
-    const q = await push({ quiet: true });
-    if (q.ok && !opts.quiet) { UI.toast('已同步'); UI.render(); }
-    return q;
+    if (!p.ok) { if (!opts.quiet) UI.toast('同步失敗：' + p.msg, 3200); return p; }
+    return push(opts);
   }
 
-  /* 用別部裝置的碼連接：拉一次、推一次 */
-  async function connect(newCode) {
-    const c = String(newCode || '').trim();
-    if (!c) return { ok: false, msg: '請輸入同步碼' };
-    const parsed = parseCode(c);
-    if (!parsed) return { ok: false, msg: '同步碼格式不正確' };
-    cloud().code = parsed;
+  function schedule() {
+    if (!configured() || !syncCfg().auto || !navigator.onLine) return;
+    clearTimeout(timer);
+    timer = setTimeout(function () { sync({ quiet: true }); }, 5000);
+  }
+
+  async function autoStart() {
+    if (!configured() || !navigator.onLine) return;
+    if (Date.now() - lastPullAt < 3 * 60e3) return;
+    const r = await pull({ quiet: true });
+    if (r.ok) { await push({ quiet: true }); setStatus('ok'); }
+  }
+
+  function saveConfig(token, gistId) {
+    const c = syncCfg();
+    if (token !== undefined) c.token = String(token || '').trim();
+    if (gistId !== undefined) c.gistId = String(gistId || '').trim();
+    c.auto = true;
     Store.save({ silent: true });
-    const p = await pull({ quiet: true });
-    if (!p.ok) return p;
-    const q = await push({ quiet: true });
-    return q;
   }
 
-  /* 從貼上的連結或文字抽出同步碼 */
-  function parseCode(input) {
-    let s = String(input || '').trim();
-    const m = s.match(/[?&#]pair=([A-Za-z0-9_-]{10,64})/);
-    if (m) return m[1];
-    s = s.replace(/\s+/g, '');
-    return /^[A-Za-z0-9_-]{10,64}$/.test(s) ? s : '';
-  }
-
-  function unlink() {
-    const c = cloud();
-    c.code = '';
+  function unlink(keepToken) {
+    const c = syncCfg();
+    c.gistId = '';
+    if (!keepToken) c.token = '';
     c.lastSync = 0;
     Store.save({ silent: true });
     setStatus('off');
   }
 
-  function schedule() {
-    if (!configured() || !cfg().cloud.auto || !navigator.onLine) return;
-    clearTimeout(timer);
-    timer = setTimeout(function () { sync({ quiet: true }); }, 5000);
-  }
-
   function label() {
-    const c = cloud();
-    if (!c.code) return '未啟用';
+    const c = syncCfg();
+    if (!c.token) return '未啟用';
+    if (!c.gistId) return '已貼上權杖，尚未建立備份';
     if (status === 'err') return '同步失敗：' + lastErr;
     if (c.lastSync) {
       const d = new Date(c.lastSync);
       const p = function (n) { return String(n).padStart(2, '0'); };
       return '上次同步：' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
     }
-    return '已建立同步碼，尚未上傳';
+    return '已連接，尚未同步';
   }
 
-  /* 啟動時自動合併一次（每 5 分鐘最多一次） */
-  async function autoStart() {
-    if (!configured() || !navigator.onLine) return;
-    if (Date.now() - lastPullAt < 5 * 60e3) return;
-    const r = await pull({ quiet: true });
-    if (r.ok) {
-      const q = await push({ quiet: true });
-      if (q.ok) setStatus('ok');
-    }
+  /* 配對連結／QR：帶權杖與備份 ID */
+  function pairURL() {
+    const c = syncCfg();
+    if (!c.token || !c.gistId) return '';
+    const raw = JSON.stringify({ t: c.token, g: c.gistId });
+    const b64 = btoa(unescape(encodeURIComponent(raw)));
+    return location.origin + location.pathname + '#sync=' + encodeURIComponent(b64);
+  }
+
+  function applyPair(hash) {
+    const m = String(hash || '').match(/sync=([^&]+)/);
+    if (!m) return false;
+    try {
+      const obj = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
+      if (!obj.t || !obj.g) return false;
+      saveConfig(obj.t, obj.g);
+      return true;
+    } catch (e) { return false; }
   }
 
   global.Sync = {
     configured: configured,
+    hasToken: hasToken,
     code: code,
-    createCode: createCode,
-    connect: connect,
-    parseCode: parseCode,
+    createGist: createGist,
+    saveConfig: saveConfig,
+    pairURL: pairURL,
+    applyPair: applyPair,
     unlink: unlink,
     sync: sync,
     backup: push,

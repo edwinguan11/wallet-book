@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "1.1.0",
-  "apk": "https://edwinguan11.github.io/wallet-book/wallet-book-1.1.0.apk",
-  "notes": "1.1.0：小工具改良\n· 預設只佔 2 格（2 個按鈕就夠）\n· 自動跟隨系統深／淺色\n· 整體再收窄，減少佔位"
+  "versionCode": 12,
+  "versionName": "1.2.0",
+  "apk": "https://edwinguan11.github.io/wallet-book/wallet-book-1.2.0.apk",
+  "notes": "1.2.0：裝置同步（手機 ↔ iPad）\n· 新增「設定 → 裝置同步」：用 GitHub 私有備份，兩部裝置共用同一份記錄\n· 對應連結／QR 碼一按連接，自動合併\n· 全站加入過場與觸感：頁面切換、記賬成功打勾、按鍵水波、彈層可下拉關閉\n· iPad 改用左側導覽列；圖表頁橫向兩欄\n· 分類標籤改為可捲動並加邊緣淡出"
 }

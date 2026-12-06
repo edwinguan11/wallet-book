@@ -78,19 +78,12 @@
     });
   }
 
-  /* ---------- 以一鍵連結／ QR 碼套用同步碼 ---------- */
+  /* ---------- 以一鍵連結／ QR 碼套用同步設定 ---------- */
   function applyHashPair() {
-    const h = location.hash || '';
-    const m = h.match(/pair=([A-Za-z0-9_-]{10,64})/);
-    if (!m) return false;
-    const db = Store.get();
-    if (!db.settings.cloud) db.settings.cloud = { code: '', lastSync: 0, auto: true };
-    db.settings.cloud.code = m[1];
-    db.settings.cloud.auto = true;
-    db.settingsUpdatedAt = U.nowMs();
-    Store.save({ silent: true });
-    history.replaceState(null, '', location.pathname + location.search);
-    return true;
+    if (!(global.Sync && Sync.applyPair)) return false;
+    const ok = Sync.applyPair(location.hash);
+    if (ok) history.replaceState(null, '', location.pathname + location.search);
+    return ok;
   }
 
   /* ---------- 啟動 ---------- */
@@ -105,13 +98,13 @@
       UI.render();
       UI.updateSyncDot(Sync.configured() ? (Sync.status === 'ok' ? 'ok' : '') : 'off');
       if (hashApplied) {
-        UI.toast('已套用同步碼，正在合併資料…', 2400);
+        UI.toast('已套用同步設定，正在合併資料…', 2400);
         setTimeout(function () {
-          Sync.connect(Store.get().settings.cloud.code).then(function (r) {
+          Sync.sync().then(function (r) {
             UI.render();
             UI.toast(r.ok ? '已連接，兩部裝置同步完成' : ('同步失敗：' + r.msg), 3000);
           });
-        }, 500);
+        }, 400);
       } else if (Sync.configured()) {
         setTimeout(function () { Sync.autoStart(); }, 1200);
       }
