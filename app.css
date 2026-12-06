@@ -181,7 +181,11 @@ label.fl { display: block; font-size: 12px; color: var(--muted); margin: 0 0 5px
 .nlbar input { flex: 1; font-size: 13px; padding: 9px 11px; }
 .nlbar button { padding: 0 13px; border-radius: 11px; background: var(--accent); color: #241a05; font-weight: 700; }
 
-.chips { display: flex; gap: 7px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none; }
+.chips { display: flex; gap: 7px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 26px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 26px), transparent 100%);
+  scroll-snap-type: x proximity; }
+.chips > * { scroll-snap-align: start; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
   flex: 0 0 auto; display: flex; align-items: center; gap: 5px;
@@ -205,7 +209,7 @@ body[data-tab="add"] .keywrap {
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--line);
 }
-body[data-tab="add"] main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 300px); }
+body[data-tab="add"] main { padding-bottom: calc(var(--nav-h) + var(--safe-b) + 345px); }
 body[data-tab="add"] #toast { bottom: calc(var(--nav-h) + var(--safe-b) + 292px); }
 .keypad { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
 .key {
@@ -506,3 +510,113 @@ body, .topbar, .tabbar, .card, .stat, .txn, .chip, .key, input, select, .sheet {
 .spend-left{text-align:center;font-size:12px;color:var(--muted);margin:-4px 0 10px;line-height:1.5}
 .spend-left b{color:var(--fg);font-size:14px;font-variant-numeric:tabular-nums}
 .spend-left .warn{color:var(--red)}
+
+/* ============================================================
+   v1.2 — 觸感、同步介面、iPad 版面
+   ============================================================ */
+
+/* ---------- 水波 ---------- */
+.btn, .key, .chip, .tabbar button, .textrow, .txn, .wrow, .seg button { position: relative; overflow: hidden; }
+.m-ripple {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255,255,255,.34) 0%, rgba(255,255,255,0) 68%);
+  transform: scale(0); opacity: .9; z-index: 0;
+  animation: rippleOut .55s cubic-bezier(.2,.7,.3,1) forwards;
+}
+[data-theme="light"] .m-ripple { background: radial-gradient(circle, rgba(0,0,0,.14) 0%, rgba(0,0,0,0) 68%); }
+.btn.primary .m-ripple { background: radial-gradient(circle, rgba(255,255,255,.5) 0%, rgba(255,255,255,0) 66%); }
+@keyframes rippleOut { to { transform: scale(1); opacity: 0; } }
+.btn > *, .key > * { position: relative; z-index: 1; }
+
+/* ---------- 記賬成功 ---------- */
+.m-success {
+  position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 14px; pointer-events: none;
+  background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(6px);
+  animation: fadeIn .18s ease both;
+}
+.m-success.out { animation: fadeOut .28s ease both; }
+.m-success svg { width: 92px; height: 92px; overflow: visible; }
+.m-success circle { fill: none; stroke: var(--green); stroke-width: 3; stroke-linecap: round;
+  stroke-dasharray: 140; stroke-dashoffset: 140; animation: drawRing .42s cubic-bezier(.2,.8,.3,1) forwards; }
+.m-success path { fill: none; stroke: var(--green); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 42; stroke-dashoffset: 42; animation: drawCheck .3s .22s cubic-bezier(.2,.8,.3,1) forwards; }
+.m-success b { font-size: 15px; color: var(--fg); letter-spacing: .04em;
+  animation: itemIn .3s .18s var(--ease-out) both; }
+@keyframes drawRing { to { stroke-dashoffset: 0; } }
+@keyframes drawCheck { to { stroke-dashoffset: 0; } }
+@keyframes fadeIn { from { opacity: 0; } }
+@keyframes fadeOut { to { opacity: 0; } }
+
+/* ---------- 逐項延遲（由 motion.js 寫入 --i） ---------- */
+#view.page-in .card, #view.page-in .txn, #view.page-in .stat,
+#view.page-in .wrow, #view.page-in .textrow, #view.page-in .empty {
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+#view.page-in .card:nth-child(n+9), #view.page-in .txn:nth-child(n+9) { animation-delay: .18s; }
+
+/* 圖表入場 */
+.m-chart-in { animation: chartIn .5s var(--ease-spring) both; }
+@keyframes chartIn { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+
+/* 捲動時頂欄加陰影 */
+.topbar { transition: box-shadow .22s ease, background-color .22s ease; }
+body.is-scrolled .topbar { box-shadow: 0 6px 20px rgba(0,0,0,.22); }
+[data-theme="light"] body.is-scrolled .topbar { box-shadow: 0 6px 18px rgba(16,24,40,.08); }
+
+/* ---------- 同步介面 ---------- */
+.sync-code {
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+  border-radius: 14px; padding: 14px; text-align: center;
+}
+.sync-code .k { font-size: 11px; letter-spacing: .18em; color: var(--muted); }
+.sync-code .v {
+  font-family: ui-monospace, Consolas, monospace; font-size: 17px; font-weight: 700;
+  letter-spacing: .06em; margin-top: 6px; word-break: break-all; line-height: 1.5;
+  user-select: all; -webkit-user-select: all;
+}
+.sync-state { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.qrbox {
+  background: #fff; padding: 12px; border-radius: 16px; max-width: 280px; margin: 0 auto;
+  display: flex; justify-content: center;
+}
+
+/* ---------- iPad / 平板 ---------- */
+@media (min-width: 768px) and (min-height: 560px) {
+  :root { --rail: 96px; }
+  body { padding-left: var(--rail); }
+  .topbar { height: 60px; padding-left: 22px; padding-right: 22px; }
+  .brand { font-size: 18px; }
+  .tabbar {
+    top: 0; bottom: 0; right: auto; left: 0; width: var(--rail); height: 100%;
+    flex-direction: column; justify-content: flex-start; gap: 4px;
+    padding: 74px 10px 16px; border-top: none; border-right: 1px solid var(--line);
+  }
+  .tabbar button { flex: 0 0 66px; border-radius: 14px; gap: 5px; font-size: 11px; }
+  .tabbar button .ti { font-size: 21px; }
+  .tabbar button:hover { background: var(--card2); }
+  .tabbar button.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .tabbar button.on::after {
+    top: 50%; bottom: auto; left: -10px; right: auto; width: 3px; height: 26px;
+    transform: translateY(-50%); border-radius: 0 3px 3px 0;
+  }
+  main { max-width: 980px; }
+  body[data-tab="add"] .keywrap { left: var(--rail); }
+  body[data-tab="add"] main { max-width: 640px; }
+  .sheet { max-width: 560px; }
+  .toast { max-width: 420px; }
+}
+
+/* 平板橫向：圖表頁兩欄 */
+@media (min-width: 1000px) {
+  body[data-tab="stats"] #view { column-count: 2; column-gap: 14px; }
+  body[data-tab="stats"] #view > * { break-inside: avoid; }
+  body[data-tab="stats"] main { max-width: 1080px; }
+}
+
+/* 滑鼠裝置：卡片浮起 */
+@media (hover: hover) and (pointer: fine) {
+  .txn:hover, .wrow:hover, .textrow:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); transform: translateY(-1px); }
+  .card:hover { border-color: color-mix(in srgb, var(--accent) 22%, var(--line)); }
+}

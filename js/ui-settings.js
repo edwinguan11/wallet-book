@@ -166,6 +166,12 @@
     });
     html += '</div><div style="margin-top:10px"><button class="btn block" id="saveRates">儲存匯率</button></div></div>';
 
+    const cloudOn = !!(s.cloud && s.cloud.code);
+    html += '<div class="h-sec">裝置同步</div><div class="card">' +
+      '<div class="row between"><div style="min-width:0"><div style="font-weight:600;font-size:14px">手機 ↔ iPad</div>' +
+      '<div class="help" style="margin:2px 0 0">' + esc(cloudOn ? Sync.label() : '兩部裝置共用同一份記錄') + '</div></div>' +
+      '<button class="btn sm ' + (cloudOn ? '' : 'primary') + '" id="syncSetupBtn">' + (cloudOn ? '管理' : '設定') + '</button></div></div>';
+
     html += '<div class="h-sec">資料</div><div class="card">' +
       '<div class="help" style="margin-bottom:12px">共 ' + Data.txns().length + ' 筆記錄。建議每週匯出一次備份。</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
@@ -187,7 +193,7 @@
       '<a class="btn sm primary" href="wallet-book.apk" download>下載 APK</a></div>' +
       '<div class="help" style="margin-bottom:12px">安裝後可離線使用，資料存在手機內。App 會自動載入最新網頁版，功能更新不需要重新安裝。</div>' +
       '<div class="help"><b>荷包記</b> · 香港支付方式全覆蓋<br>' +
-      '所有資料預設儲存在此裝置的瀏覽器內，不會上傳到任何伺服器（同步功能只會寫入你自己的私有 Gist）。<br><br>' +
+      '所有資料預設儲存在此裝置的瀏覽器內。開啟「裝置同步」後，記錄會以加密前的 JSON 形式上傳到同步碼所屬的雲端空間，只有持有同一組碼的裝置可以讀取。<br><br>' +
       '小提示：在手機瀏覽器選單中選擇「加到主畫面」，即可像 App 一樣使用。</div></div>';
 
     return html;
@@ -344,102 +350,126 @@
     });
   }
 
-  /* ---------- 同步設定 ---------- */
-  function syncSetup() {
-    const c = Store.get().settings.sync;
-    const tokUrl = 'https://github.com/settings/tokens/new?scopes=gist&description=wallet-book';
-    const html = '<h3>設定跨裝置同步</h3>' +
-      '<div class="help" style="margin-bottom:12px">' +
-      '同步以 GitHub 的「私有 Gist」作雲端儲存：手機與電腦看到同一份記錄，資料不經第三方伺服器。' +
-      '</div>' +
-      '<a class="btn primary block" href="' + tokUrl + '" target="_blank" rel="noopener" id="tokLink">① 開啟 GitHub 建立權杖</a>' +
-      '<div class="help" style="margin:10px 0 14px">' +
-      '開啟後：<b>Note</b> 隨便填（例如 wallet-book）→ <b>Expiration</b> 選 No expiration → ' +
-      '下面權限只需勾選 <b>gist</b>（其他全部留空）→ 拉到最底按 <b>Generate token</b> → 複製 <code>ghp_...</code>。' +
-      '</div>' +
-      '<div class="h-sec" style="margin:0 0 8px">② 貼上權杖</div>' +
-      '<div class="frm">' +
-      '<div><label class="fl">GitHub 權杖（Token）</label>' +
-      '<input type="password" id="sToken" value="' + esc(c.token) + '" placeholder="github_pat_... 或 ghp_..."></div>' +
-      '<div><label class="fl">Gist ID</label>' +
-      '<input type="text" id="sGist" value="' + esc(c.gistId) + '" placeholder="可留空，會自動尋回雲端備份"></div>' +
-      '<div class="row"><label style="flex:1;font-size:13.5px"><input type="checkbox" id="sAuto"' + (c.auto ? ' checked' : '') +
-      ' style="width:auto;margin-right:8px">自動同步（修改後約 4 秒）</label></div>' +
-      '</div>' +
-      '<div class="sheet-actions"><button class="btn" id="sMake">③ 建立新的 Gist</button>' +
-      '<button class="btn primary" id="sSave">儲存並同步</button></div>';
+  /* ---------- 裝置同步 ---------- */
+  function syncHub() {
+    const c = Store.get().settings.cloud || {};
+    if (!c.code) return syncIntro();
+    return syncPanel();
+  }
 
+  function syncIntro() {
+    const html = '<h3>裝置同步</h3>' +
+      '<div class="help" style="margin-bottom:14px">兩部裝置輸入同一組「同步碼」，記錄就會自動合併。不需要帳號，也不需要登入。</div>' +
+      '<button class="btn primary block" id="mkCode">在這部裝置建立同步碼</button>' +
+      '<div class="h-sec" style="margin:18px 0 8px">已經有同步碼</div>' +
+      '<div class="frm"><div><input type="text" id="joinCode" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="貼上同步碼或連結"></div></div>' +
+      '<div class="sheet-actions"><button class="btn" id="xCancel">取消</button><button class="btn primary" id="joinBtn">連接</button></div>' +
+      '<div class="help" style="margin-top:12px">同步碼就像鎖匙：拿到的人可以看到這份記錄，請勿公開。</div>';
     UI.sheet(html, function (root) {
-      const save = function () {
-        const s = Store.get().settings;
-        s.sync.token = root.querySelector('#sToken').value.trim();
-        const gv = root.querySelector('#sGist').value.trim();
-        // 不要把已有的 Gist ID 清空（避免誤按儲存就斷開連線）
-        s.sync.gistId = gv || (s.sync.gistId || '');
-        s.sync.auto = root.querySelector('#sAuto').checked;
-        Store.get().settingsUpdatedAt = U.nowMs();
-        Store.save({ silent: true });
-      };
-      root.querySelector('#sSave').onclick = async function () {
-        save();
-        if (!Store.get().settings.sync.token) { UI.toast('請先貼上權杖'); return; }
-        UI.closeSheet();
-        UI.render();
-        UI.toast('正在連接雲端備份…', 1600);
-        const r = await Sync.sync({ quiet: true });
-        UI.render();
-        UI.toast(r.ok ? '同步完成，兩部裝置已連接' : ('同步失敗：' + r.msg), 3400);
-      };
-      root.querySelector('#sMake').onclick = async function () {
-        save();
-        if (!root.querySelector('#sToken').value.trim()) { UI.toast('請先貼上權杖'); return; }
-        UI.toast('正在建立 Gist…');
+      root.querySelector('#xCancel').onclick = UI.closeSheet;
+      root.querySelector('#mkCode').onclick = async function () {
+        const btn = this;
+        btn.disabled = true; btn.textContent = '建立中…';
         try {
-          const id = await Sync.createGist();
-          root.querySelector('#sGist').value = id;
+          await Sync.createCode();
+          await Sync.push({ quiet: true });
           UI.closeSheet();
+          UI.toast('已建立同步碼');
+          syncPanel();
           UI.render();
-          UI.toast('Gist 已建立，正在上傳資料…', 2200);
-          const r = await Sync.sync({ quiet: true });
-          UI.render();
-          UI.toast(r.ok ? '同步完成，已可掃碼連接手機' : ('同步失敗：' + r.msg), 3200);
         } catch (e) {
-          UI.toast('建立失敗：' + e.message, 3000);
+          btn.disabled = false; btn.textContent = '在這部裝置建立同步碼';
+          UI.toast('建立失敗：' + e.message, 3200);
+        }
+      };
+      root.querySelector('#joinBtn').onclick = async function () {
+        const btn = this;
+        const v = root.querySelector('#joinCode').value;
+        if (!Sync.parseCode(v)) { UI.toast('同步碼格式不正確'); return; }
+        btn.disabled = true; btn.textContent = '連接中…';
+        const r = await Sync.connect(v);
+        if (r.ok) {
+          UI.closeSheet(); UI.toast('已連接，資料已合併'); syncPanel(); UI.render();
+        } else {
+          btn.disabled = false; btn.textContent = '連接';
+          UI.toast('連接失敗：' + r.msg, 3200);
         }
       };
     });
   }
 
-  /* ---------- 手機掃碼同步 ---------- */
+  function syncPanel() {
+    const c = Store.get().settings.cloud || {};
+    const st = Sync.status;
+    const dot = st === 'err' ? 'err' : (st === 'ok' ? 'on' : '');
+    const html = '<h3>裝置同步</h3>' +
+      '<div class="help" style="margin-bottom:12px">在另一部裝置的「設定 → 裝置同步」貼上下面這組碼，兩邊就會用同一份記錄。</div>' +
+      '<div class="sync-code"><div class="k">同步碼</div><div class="v">' + esc(c.code) + '</div></div>' +
+      '<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">' +
+      '<button class="btn sm" id="cpCode">複製</button>' +
+      '<button class="btn sm" id="showQR">顯示 QR 碼</button>' +
+      '<button class="btn sm" id="nowSync">立即同步</button></div>' +
+      '<div class="sync-state"><span class="sync-dot ' + dot + '"></span> ' + esc(Sync.label()) + '</div>' +
+      '<div class="row" style="margin-top:14px"><label style="flex:1;font-size:13.5px"><input type="checkbox" id="autoSync"' + (c.auto ? ' checked' : '') + ' style="width:auto;margin-right:8px">自動同步（修改後約 5 秒）</label></div>' +
+      '<div class="sheet-actions"><button class="btn danger" id="unlink">解除</button><button class="btn primary" id="doneBtn">完成</button></div>';
+    UI.sheet(html, function (root) {
+      root.querySelector('#cpCode').onclick = function () {
+        const t = c.code;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(t).then(function () { UI.toast('已複製同步碼'); }, function () { UI.toast('請長按同步碼複製'); });
+        } else UI.toast('請長按同步碼複製');
+      };
+      root.querySelector('#showQR').onclick = showSyncQR;
+      root.querySelector('#nowSync').onclick = async function () {
+        const btn = this;
+        btn.disabled = true; btn.textContent = '同步中…';
+        const r = await Sync.sync();
+        btn.disabled = false; btn.textContent = '立即同步';
+        UI.toast(r.ok ? '已同步' : ('同步失敗：' + r.msg), 2800);
+        syncHub();
+      };
+      root.querySelector('#autoSync').onchange = function () {
+        Store.get().settings.cloud.auto = this.checked;
+        Store.save({ silent: true });
+        UI.toast(this.checked ? '已開啟自動同步' : '已關閉自動同步');
+      };
+      root.querySelector('#doneBtn').onclick = function () { UI.closeSheet(); UI.render(); };
+      root.querySelector('#unlink').onclick = function () {
+        UI.confirm('解除同步？', '這部裝置會停止與雲端同步，雲端資料不會被刪除。', function () {
+          Sync.unlink(); UI.closeSheet(); UI.render(); UI.toast('已解除同步');
+        }, '解除');
+      };
+    });
+  }
+
   function showSyncQR() {
-    const c = Store.get().settings.sync;
-    if (!c.token) { UI.toast('請先按「設定同步」貼上權杖'); return; }
-    if (!c.gistId) { UI.toast('請先按「③ 建立新的 Gist」'); return; }
-    const payload = JSON.stringify({ t: c.token, g: c.gistId });
-    const b64 = btoa(unescape(encodeURIComponent(payload)));
-    const url = location.origin + location.pathname + '#sync=' + encodeURIComponent(b64);
+    const c = Store.get().settings.cloud || {};
+    if (!c.code) { UI.toast('請先建立同步碼'); return; }
+    const url = location.origin + location.pathname + '#pair=' + encodeURIComponent(c.code);
     let svg = '';
     try {
       const qr = window.qrcode(0, 'M');
       qr.addData(url);
       qr.make();
       svg = qr.createSvgTag({ cellSize: 4, margin: 1 });
-    } catch (e) {
-      svg = '<div class="help">無法產生 QR 碼</div>';
-    }
-    UI.sheet('<h3>用手機掃描</h3>' +
-      '<div style="background:#fff;padding:12px;border-radius:16px;max-width:260px;margin:0 auto;display:flex;justify-content:center">' +
-      '<div style="width:100%">' + svg + '</div></div>' +
-      '<div class="help" style="margin-top:14px">用 iPhone／Android 的相機掃描上面的碼，會自動打開記賬本並套用同一組同步設定。<br><br>' +
-      '「設定 → 加到主畫面」後就像 App 一樣使用。<br><br>' +
-      '<b>這個碼包含你的權杖，請勿截圖或傳給別人。</b></div>' +
-      '<div class="sheet-actions"><button class="btn primary" id="qrClose">完成</button></div>',
+    } catch (e) { svg = '<div class="help">無法產生 QR 碼</div>'; }
+    UI.sheet('<h3>用另一部裝置掃描</h3>' +
+      '<div class="qrbox">' + svg + '</div>' +
+      '<div class="help" style="margin-top:14px">也可以在另一部裝置打開同一網址，於「設定 → 裝置同步」貼上這組碼：<br><b class="mono" style="word-break:break-all">' + esc(c.code) + '</b></div>' +
+      '<div class="sheet-actions"><button class="btn" id="copyLink">複製連結</button><button class="btn primary" id="qrClose">完成</button></div>',
       function (root) {
         const sv = root.querySelector('svg');
         if (sv) { sv.setAttribute('style', 'width:100%;height:auto;display:block'); sv.removeAttribute('width'); sv.removeAttribute('height'); }
         root.querySelector('#qrClose').onclick = UI.closeSheet;
+        root.querySelector('#copyLink').onclick = function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url).then(function () { UI.toast('已複製連結'); }, function () { UI.toast('請長按上方的碼複製'); });
+          } else UI.toast('請長按上方的碼複製');
+        };
       });
   }
+
+  UI.syncHub = syncHub;
 
   /* ---------- 桌面小工具按鈕 ---------- */
   const DEFAULT_WIDGET = [
@@ -635,6 +665,7 @@
   }
 
   UI.afterRenderHooks.setting = function () {
+    const ssb = $('#syncSetupBtn'); if (ssb) ssb.onclick = syncHub;
     $$('[data-ew]').forEach(function (el) {
       el.onclick = function () { editWallet(el.dataset.ew); };
       el.style.cursor = 'pointer';

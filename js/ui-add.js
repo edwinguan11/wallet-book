@@ -330,6 +330,7 @@
     Store.save();
     UI.render();
     UI.toast('已記錄 ' + U.fmtMoney(amt) + ' · 可繼續記下一筆');
+    if (window.Motion && Motion.success) Motion.success('已記錄 ' + U.fmtMoney(amt));
     if (navigator.vibrate) navigator.vibrate(18);
   }
 

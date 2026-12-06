@@ -29,9 +29,8 @@
     document.getElementById('themeBtnTop').onclick = UI.toggleTheme;
     document.getElementById('syncBtnTop').onclick = function () {
       if (!Sync.configured()) {
-        UI.state.tab = 'setting';
-        UI.render();
-        UI.toast('請到「資料」匯出備份檔案');
+        UI.go('setting');
+        setTimeout(function () { if (UI.syncHub) UI.syncHub(); }, 140);
         return;
       }
       Sync.sync();
@@ -79,30 +78,25 @@
     });
   }
 
-  /* ---------- 以一鍵連結／ QR 碼設定同步 ---------- */
-  function applyHashSync() {
+  /* ---------- 以一鍵連結／ QR 碼套用同步碼 ---------- */
+  function applyHashPair() {
     const h = location.hash || '';
-    const m = h.match(/sync=([^&]+)/);
+    const m = h.match(/pair=([A-Za-z0-9_-]{10,64})/);
     if (!m) return false;
-    try {
-      const json = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1])))));
-      const db = Store.get();
-      if (json.t) db.settings.sync.token = json.t;
-      if (json.g) db.settings.sync.gistId = json.g;
-      db.settings.sync.auto = true;
-      db.settingsUpdatedAt = U.nowMs();
-      Store.save({ silent: true });
-      history.replaceState(null, '', location.pathname + location.search);
-      return true;
-    } catch (e) {
-      return false;
-    }
+    const db = Store.get();
+    if (!db.settings.cloud) db.settings.cloud = { code: '', lastSync: 0, auto: true };
+    db.settings.cloud.code = m[1];
+    db.settings.cloud.auto = true;
+    db.settingsUpdatedAt = U.nowMs();
+    Store.save({ silent: true });
+    history.replaceState(null, '', location.pathname + location.search);
+    return true;
   }
 
   /* ---------- 啟動 ---------- */
   function boot() {
     Store.load();
-    const hashApplied = applyHashSync();
+    const hashApplied = applyHashPair();
     UI.applyTheme(Store.get().settings.theme);
     UI.state.month = U.thisMonth();
     buildShell();
@@ -111,10 +105,15 @@
       UI.render();
       UI.updateSyncDot(Sync.configured() ? (Sync.status === 'ok' ? 'ok' : '') : 'off');
       if (hashApplied) {
-        UI.toast('同步設定已套用，正在同步…', 2400);
-        setTimeout(function () { Sync.sync(); }, 900);
+        UI.toast('已套用同步碼，正在合併資料…', 2400);
+        setTimeout(function () {
+          Sync.connect(Store.get().settings.cloud.code).then(function (r) {
+            UI.render();
+            UI.toast(r.ok ? '已連接，兩部裝置同步完成' : ('同步失敗：' + r.msg), 3000);
+          });
+        }, 500);
       } else if (Sync.configured()) {
-        setTimeout(function () { Sync.sync({ quiet: true }); }, 1200);
+        setTimeout(function () { Sync.autoStart(); }, 1200);
       }
       if (global.Rates) Rates.auto();
       try {
@@ -189,7 +188,7 @@
       '· 八達通「增值」請記為轉賬，不要記成支出，否則會重複計算。<br>' +
       '· 信用卡簽賬時記錄支出，找卡數時記轉賬。<br>' +
       '· 在「結算 → 朋友分賬」可以處理聚餐、旅行的 AA 分賬。<br><br>' +
-      '想換手機／電腦共用同一份資料，請到「設定 → 設定同步」。' +
+      '想手機與 iPad 共用同一份資料，請到「設定 → 裝置同步」建立同步碼。' +
       '</div><div class="sheet-actions"><button class="btn primary" id="okGo">開始使用</button></div>';
     UI.sheet(html, function (root) {
       root.querySelector('#okGo').onclick = function () {
