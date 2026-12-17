@@ -586,7 +586,12 @@
           enabled: root.querySelector('#rcOn').checked,
           updatedAt: U.nowMs()
         };
-        if (isNew) db.recurring.push(Object.assign({ id: r.id, deleted: false, lastRun: U.thisMonth() }, rec));
+        if (isNew) {
+          // 本月扣款日未到（或正日）→ lastRun 設為上個月，令本月到日時會自動入賬；
+          // 扣款日已過 → lastRun 設為本月，由下個月才開始，不會補記一筆已過期的。
+          const lastRun = new Date().getDate() <= rec.day ? U.shiftMonth(U.thisMonth(), -1) : U.thisMonth();
+          db.recurring.push(Object.assign({ id: r.id, deleted: false, lastRun: lastRun }, rec));
+        }
         else Object.assign(r, rec);
         Store.save(); UI.closeSheet(); UI.render(); UI.toast('已儲存');
       };

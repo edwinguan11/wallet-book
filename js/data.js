@@ -154,8 +154,8 @@
   function freshData() {
     return {
       schema: SCHEMA,
-      updatedAt: nowMs(),
-      settingsUpdatedAt: nowMs(),
+      updatedAt: 1,
+      settingsUpdatedAt: 1,   // 新裝置未改過任何設定：不可用 now 蓋過舊機設定
       wallets: SEED_WALLETS.map(function (w, i) {
         return Object.assign({}, w, { updatedAt: 1, deleted: false, currency: w.currency || 'HKD', note: '', sort: i });
       }),
@@ -343,34 +343,45 @@
       const ym = thisMonth();
       const todayD = new Date().getDate();
       let created = 0;
+      let dirty = false;
       const cap = 12;
       rules.forEach(function (r) {
         let guard = 0;
-        // 由上次執行月份的下一個月開始補
-        let start = r.lastRun || ym;
+        // 由上次執行月份的下一個月開始補（舊規則沒有 lastRun 時，由上個月起計）
+        let start = r.lastRun || shiftMonth(ym, -1);
         let cur = start;
         while (guard++ < cap) {
           const nextYm = shiftMonth(cur, 1);
           if (nextYm > ym) break;
           const day = Math.min(Math.max(1, r.day || 1), daysInMonth(nextYm));
           if (nextYm === ym && todayD < day) break;       // 本月未到日子
-          Data.addTxn({
-            type: 'expense',
-            amount: Number(r.amount) || 0,
-            hkd: Number(r.amount) || 0,
-            date: nextYm + '-' + pad2(day),
-            categoryId: r.categoryId || 'c_other',
-            walletId: r.walletId || 'w_octopus',
-            note: r.name || '週期性支出',
-            tags: ['週期']
-          });
-          created++;
+          // 固定交易 ID：兩部裝置各自補記都用同一個 ID，同步合併時不會變成兩筆
+          const tid = 'rc_' + r.id + '_' + nextYm;
+          const exists = DB.txns.some(function (t) { return t && t.id === tid; });
+          if (!exists) {
+            Data.addTxn({
+              id: tid,
+              type: 'expense',
+              amount: Number(r.amount) || 0,
+              hkd: Number(r.amount) || 0,
+              date: nextYm + '-' + pad2(day),
+              categoryId: r.categoryId || 'c_other',
+              walletId: r.walletId || 'w_octopus',
+              note: r.name || '週期性支出',
+              tags: ['週期']
+            });
+            created++;
+          }
           cur = nextYm;
         }
-        r.lastRun = cur;
-        r.updatedAt = nowMs();
+        // 只有真正補記了月份才更新 lastRun／updatedAt（避免同步時蓋過另一部機的修改）
+        if (cur !== start) {
+          r.lastRun = cur;
+          r.updatedAt = nowMs();
+          dirty = true;
+        }
       });
-      if (created) Store.save();
+      if (dirty) Store.save();
       return created;
     },
     group: function (id) { return (DB.groups || []).find(function (g) { return g.id === id && !g.deleted; }); },
@@ -514,6 +525,8 @@
     const pick = localNewer ? ls : rs;
     const other = localNewer ? rs : ls;
     out.settings = Object.assign({}, other, pick);
+    // onboarded 只是本機 UI 旗標，任何一邊已看過導覽都算已看過
+    out.settings.onboarded = !!(ls.onboarded || rs.onboarded);
     // 同步憑證永遠以本機為準，避免互相覆蓋
     out.settings.sync = Object.assign({}, pick.sync || {}, (local.settings || {}).sync || {});
     out.settings.pin = (local.settings || {}).pin || '';

@@ -216,19 +216,16 @@
     // 2) 用相鄰餘額差額校正金額與正負（清單通常由新到舊）
     for (let i = 0; i < out.length; i++) {
       const cur = out[i];
-      const prev = i > 0 ? out[i - 1] : null;
       const next = i + 1 < out.length ? out[i + 1] : null;
       let sign = null;
-      if (cur.balance != null) {
-        const other = next && next.balance != null ? next.balance : (prev && prev.balance != null ? prev.balance : null);
-        if (other != null) {
-          const delta = (next && next.balance != null) ? (cur.balance - other) : (other - cur.balance);
-          if (Math.abs(delta) > 0.001) {
-            sign = delta > 0 ? 1 : -1;
-            // 差額與 OCR 金額接近時，直接用差額（更準）
-            if (Math.abs(Math.abs(delta) - cur.amount) <= Math.max(0.6, cur.amount * 0.08)) {
-              cur.amount = Math.round(Math.abs(delta) * 100) / 100;
-            }
+      if (cur.balance != null && next && next.balance != null) {
+        // 只可用較舊的下一筆餘額比較；冇下一筆（最舊一筆）就靠顏色／負號判斷
+        const delta = cur.balance - next.balance;
+        if (Math.abs(delta) > 0.001) {
+          sign = delta > 0 ? 1 : -1;
+          // 差額與 OCR 金額接近時，直接用差額（更準）
+          if (Math.abs(Math.abs(delta) - cur.amount) <= Math.max(0.6, cur.amount * 0.08)) {
+            cur.amount = Math.round(Math.abs(delta) * 100) / 100;
           }
         }
       }

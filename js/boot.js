@@ -186,7 +186,6 @@
     UI.sheet(html, function (root) {
       root.querySelector('#okGo').onclick = function () {
         Store.get().settings.onboarded = true;
-        Store.get().settingsUpdatedAt = U.nowMs();
         Store.save({ silent: true });
         UI.closeSheet();
       };
