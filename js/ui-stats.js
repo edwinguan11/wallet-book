@@ -90,7 +90,8 @@
       html += walletStackCard(ym);
 
       html += '<div class="card"><div class="card-h"><h3>日曆熱力圖</h3><span class="sub">顏色越深，花費越多</span></div>' +
-        '<div style="overflow-x:auto">' + Charts.heatmap(daily, ym, { color: '#f5b942', fmt: function (v) { return U.fmtMoney(v); } }) + '</div></div>';
+        '<div style="overflow-x:auto">' + Charts.heatmap(daily, ym, { color: '#f5b942', fmt: function (v) { return U.fmtMoney(v); },
+        short: function (v) { return v >= 1000 ? (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(Math.round(v * 100) / 100); } }) + '</div></div>';
 
       html += '<div class="card"><div class="card-h"><h3>錢包流向</h3><span class="sub">錢從哪個錢包流去哪裡</span></div>' +
         sankeyCard(all) + '</div>';

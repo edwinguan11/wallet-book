@@ -180,11 +180,16 @@
     const off = (first.getDay() + 6) % 7; // 星期一為第一欄
     const weeks = Math.ceil((off + days) / 7);
     const gap = 3;
-    const cw = 42, ch = 40;
+    const cw = 42, ch = 50;
     const W = 7 * cw + 6 * gap;
     const H = weeks * (ch + gap) - gap + 16;
     const max = Math.max.apply(null, values.concat([1]));
     const wd = ['一', '二', '三', '四', '五', '六', '日'];
+    const short = opts.short || function (v) {
+      if (v >= 1000) return (v / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+      if (v >= 100) return String(Math.round(v));
+      return v ? String(Math.round(v * 100) / 100) : '';
+    };
     let out = '';
     wd.forEach(function (w, i) {
       out += T(i * (cw + gap) + cw / 2, 10, w, { size: 9.5, anchor: 'middle' });
@@ -199,10 +204,18 @@
       out += '<rect x="' + n2(x) + '" y="' + n2(y) + '" width="' + cw + '" height="' + ch + '" rx="6" fill="' + fill +
         '" stroke="var(--line)" stroke-width="0.6"><title>' + m + '/' + d + ' · ' +
         (opts.fmt ? esc(opts.fmt(v)) : v) + '</title></rect>';
-      out += T(x + cw / 2, y + ch / 2 + 4, String(d), {
+      // 日期（上）
+      out += T(x + cw / 2, y + 19, String(d), {
         anchor: 'middle', size: 10.5, weight: v > 0 ? 700 : 500,
         fill: t > 0.55 ? '#241a05' : (v > 0 ? 'var(--fg)' : 'var(--muted)')
       });
+      // 當日消費金額（下）
+      if (v > 0) {
+        out += T(x + cw / 2, y + 36, short(v), {
+          anchor: 'middle', size: 8.5, weight: 700,
+          fill: t > 0.55 ? '#241a05' : (v > 0 ? 'var(--fg)' : 'var(--muted)')
+        });
+      }
     }
     return svgWrap(W, H, out, 'chart-heat');
   }
