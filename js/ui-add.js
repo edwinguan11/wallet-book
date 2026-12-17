@@ -133,9 +133,29 @@
 
   UI.screens.add = function () {
     const d = draft();
-    if (!d.walletId) d.walletId = Store.get().settings.defaultWallet || 'w_octopus';
-    if (!d.categoryId) d.categoryId = 'c_food';
-    if (!d.currency) d.currency = (Data.wallet(d.walletId).currency) || 'HKD';
+    const wallets = Data.wallets();
+    const hasWallet = function (id) { return !!id && wallets.some(function (w) { return w.id === id; }); };
+    const prevWid = d.walletId;
+    if (!hasWallet(d.walletId)) {
+      const defId = Store.get().settings.defaultWallet;
+      d.walletId = hasWallet(defId) ? defId : (wallets[0] ? wallets[0].id : '');
+      if (d.walletId !== prevWid && d.type !== 'transfer') {
+        d.currency = (d.walletId && Data.wallet(d.walletId).currency) || 'HKD';
+      }
+    }
+    if (d.type === 'transfer') {
+      if (!hasWallet(d.toWalletId)) {
+        const other = wallets.find(function (w) { return w.id !== d.walletId; });
+        d.toWalletId = other ? other.id : (wallets[0] ? wallets[0].id : '');
+      }
+    } else {
+      const kind = d.type === 'income' ? 'income' : 'expense';
+      const cats = Data.categories(kind);
+      if (!d.categoryId || !cats.some(function (c) { return c.id === d.categoryId; })) {
+        d.categoryId = cats[0] ? cats[0].id : '';
+      }
+    }
+    if (!d.currency) d.currency = (d.walletId && Data.wallet(d.walletId).currency) || 'HKD';
 
     const typeRow = '<div class="seg">' +
       ['expense', 'income', 'transfer'].map(function (t) {
@@ -208,7 +228,17 @@
         const p = b.dataset.tpl.split('|');
         d.categoryId = p[0];
         d.walletId = p[1];
-        d.amount = String(Number(p[2]));
+        const w = Data.wallet(d.walletId);
+        const cur = w.currency || 'HKD';
+        d.currency = cur;
+        const hkd = Number(p[2]) || 0;
+        if (cur === 'HKD') {
+          d.amount = String(U.round2(hkd));
+        } else {
+          const rates = (Store.get().settings && Store.get().settings.rates) || {};
+          const rate = Number(rates[cur]) || 1;
+          d.amount = String(U.round2(hkd / rate));
+        }
         UI.render();
         UI.toast('已填入常用項目，可再按「記一筆」');
       };
@@ -274,7 +304,10 @@
         d.type = r.type;
         d.amount = String(r.amount);
         d.categoryId = r.categoryId || d.categoryId;
-        if (r.walletId) d.walletId = r.walletId;
+        if (r.walletId) {
+          d.walletId = r.walletId;
+          d.currency = Data.wallet(r.walletId).currency || 'HKD';
+        }
         d.note = r.note || '';
         d.tags = r.tags || [];
         UI.render();

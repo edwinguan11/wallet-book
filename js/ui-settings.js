@@ -742,7 +742,18 @@
 
     const sr = $('#saveRates'); if (sr) sr.onclick = function () {
       const s = Store.get().settings;
-      $$('.rateIn').forEach(function (i) { s.rates[i.dataset.r] = parseFloat(i.value) || 1; });
+      const next = {};
+      let invalid = false;
+      $$('.rateIn').forEach(function (i) {
+        const k = i.dataset.r;
+        if (k === 'HKD') { next[k] = 1; return; }
+        const v = parseFloat(i.value);
+        if (isNaN(v) || v <= 0) { invalid = true; return; }
+        next[k] = v;
+      });
+      if (invalid) { UI.toast('匯率必須大於 0'); return; }
+      Object.assign(s.rates, next);
+      s.rates.HKD = 1;
       s.ratesAuto = false;                       // 手動設定後不再自動覆蓋
       s.ratesUpdatedAt = U.nowMs();
       Store.get().settingsUpdatedAt = U.nowMs();

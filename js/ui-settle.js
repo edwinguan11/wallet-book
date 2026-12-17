@@ -2,6 +2,15 @@
 (function (global) {
   'use strict';
 
+  const AA_EPS = 0.01;
+
+  function walletRate(w) {
+    const cur = (w && w.currency) || 'HKD';
+    if (cur === 'HKD') return 1;
+    const rates = (Store.get().settings && Store.get().settings.rates) || {};
+    return Number(rates[cur]) || 1;
+  }
+
   UI.state.settleTab = 'month';
 
   /* ---------- 主畫面 ---------- */
@@ -93,7 +102,7 @@
     const all = Data.txns();
     const wallets = Data.wallets();
     return wallets.map(function (w) {
-      let open = Number(w.opening) || 0;
+      let open = (Number(w.opening) || 0) * walletRate(w);
       let income = 0, expense = 0, transfer = 0;
       all.forEach(function (t) {
         const inMonth = t.date.slice(0, 7) === ym;
@@ -303,7 +312,7 @@
     let total = 0;
     g.items.forEach(function (it) { total += Number(it.amount) || 0; });
     let openCount = 0;
-    Object.keys(bal).forEach(function (k) { if (Math.abs(bal[k]) > 0.5) openCount++; });
+    Object.keys(bal).forEach(function (k) { if (Math.abs(bal[k]) >= AA_EPS) openCount++; });
     return { total: U.round2(total), openCount: openCount, balances: bal };
   }
 
@@ -336,8 +345,8 @@
     const name = {};
     members.forEach(function (m) { name[m.id] = m.name; });
     const list = Object.keys(bal).map(function (k) { return { id: k, v: bal[k], name: name[k] || k }; });
-    const debtors = list.filter(function (x) { return x.v < -0.5; }).map(function (x) { return { id: x.id, name: x.name, v: -x.v }; });
-    const creditors = list.filter(function (x) { return x.v > 0.5; }).map(function (x) { return { id: x.id, name: x.name, v: x.v }; });
+    const debtors = list.filter(function (x) { return x.v <= -AA_EPS; }).map(function (x) { return { id: x.id, name: x.name, v: -x.v }; });
+    const creditors = list.filter(function (x) { return x.v >= AA_EPS; }).map(function (x) { return { id: x.id, name: x.name, v: x.v }; });
     debtors.sort(function (a, b) { return b.v - a.v; });
     creditors.sort(function (a, b) { return b.v - a.v; });
     const out = [];
@@ -345,11 +354,11 @@
     let guard = 0;
     while (i < debtors.length && j < creditors.length && guard++ < 200) {
       const pay = Math.min(debtors[i].v, creditors[j].v);
-      if (pay > 0.5) out.push({ from: debtors[i].id, fromName: debtors[i].name, to: creditors[j].id, toName: creditors[j].name, amount: U.round2(pay) });
+      if (pay >= AA_EPS) out.push({ from: debtors[i].id, fromName: debtors[i].name, to: creditors[j].id, toName: creditors[j].name, amount: U.round2(pay) });
       debtors[i].v -= pay;
       creditors[j].v -= pay;
-      if (debtors[i].v <= 0.5) i++;
-      if (creditors[j].v <= 0.5) j++;
+      if (debtors[i].v < AA_EPS) i++;
+      if (creditors[j].v < AA_EPS) j++;
     }
     return out;
   }
@@ -370,12 +379,17 @@
       }
       if (delta !== 0) rows.push({ t: t, delta: delta });
     });
-    const opening = Number(w.opening) || 0;
+    const rawOpening = Number(w.opening) || 0;
+    const cur = w.currency || 'HKD';
+    const opening = U.round2(rawOpening * walletRate(w));
     const calc = U.round2(opening + income - expense + tin - tout);
+    const openLabel = cur !== 'HKD'
+      ? '期初餘額（' + esc(cur) + ' ' + rawOpening + '）'
+      : '期初餘額';
 
     let h = '<h3>' + esc(w.icon) + ' ' + esc(w.name) + ' 餘額明細</h3>' +
       '<div class="frm" style="gap:6px">' +
-      '<div class="row between"><span>期初餘額</span><b class="mono">' + U.fmtMoney(opening) + '</b></div>' +
+      '<div class="row between"><span>' + openLabel + '</span><b class="mono">' + U.fmtMoney(opening) + '</b></div>' +
       '<div class="row between"><span>收入（' + ni + ' 筆）</span><b class="mono pos">+' + U.fmtMoney(income) + '</b></div>' +
       '<div class="row between"><span>支出（' + ne + ' 筆）</span><b class="mono neg">−' + U.fmtMoney(expense) + '</b></div>' +
       '<div class="row between"><span>轉入</span><b class="mono pos">+' + U.fmtMoney(tin) + '</b></div>' +
@@ -582,8 +596,10 @@
       root.querySelector('#glSave').onclick = function () {
         const name = root.querySelector('#glName').value.trim();
         const target = parseFloat(root.querySelector('#glTarget').value);
-        const saved = parseFloat(root.querySelector('#glSaved').value) || 0;
-        if (!name || !target) { UI.toast('請填寫名稱與目標金額'); return; }
+        const savedRaw = root.querySelector('#glSaved').value;
+        const saved = savedRaw === '' ? 0 : parseFloat(savedRaw);
+        if (!name || isNaN(target) || target <= 0) { UI.toast('請填寫名稱，且目標金額須大於 0'); return; }
+        if (isNaN(saved) || saved < 0) { UI.toast('已存金額不可為負數'); return; }
         const rec = { name: name, target: U.round2(target), saved: U.round2(saved), updatedAt: U.nowMs() };
         if (isNew) db.goals.push(Object.assign({ id: g.id, deleted: false }, rec));
         else Object.assign(g, rec);
@@ -629,8 +645,8 @@
     html += '<div class="h-sec" style="margin-top:6px">成員淨額</div><div style="display:flex;flex-wrap:wrap;gap:8px">';
     g.members.forEach(function (m) {
       const v = bal[m.id] || 0;
-      const cls = Math.abs(v) < 0.5 ? 'dim' : v > 0 ? 'ok' : 'no';
-      const label = Math.abs(v) < 0.5 ? '已平' : v > 0 ? '應收 ' + U.fmtMoney(v) : '應付 ' + U.fmtMoney(-v);
+      const cls = Math.abs(v) < AA_EPS ? 'dim' : v > 0 ? 'ok' : 'no';
+      const label = Math.abs(v) < AA_EPS ? '已平' : v > 0 ? '應收 ' + U.fmtMoney(v) : '應付 ' + U.fmtMoney(-v);
       html += '<span class="pill ' + cls + '">' + esc(m.name) + ' · ' + label + '</span>';
     });
     html += '</div>';
@@ -837,23 +853,35 @@
         const wid = b.dataset.chkbal;
         const w = Data.wallet(wid);
         const calc = Data.walletBalance(wid);
+        const cur = w.currency || 'HKD';
+        const rate = walletRate(w);
+        const calcOrig = U.round2(calc / rate);
+        const hint = cur === 'HKD'
+          ? '目前推算 HK$' + calc.toFixed(2)
+          : '目前推算 ' + cur + ' ' + calcOrig.toFixed(2) + ' ≈ HK$' + calc.toFixed(2);
         UI.prompt({
           title: w.name + ' 餘額核對',
-          label: '輸入 App／卡上顯示的真實餘額（目前推算 HK$' + calc.toFixed(2) + '）',
+          label: '輸入 App／卡上顯示的真實餘額（' + hint + '）',
           placeholder: '例如 123.4', ok: '核對'
         }).then(function (v) {
           if (v === null || v === '') return;
-          const real = parseFloat(v);
-          if (isNaN(real)) return;
+          const realOrig = parseFloat(v);
+          if (isNaN(realOrig)) return;
+          const real = U.round2(realOrig * rate);
           const diff = U.round2(real - calc);
           if (Math.abs(diff) < 0.01) { UI.toast('完全一致，沒有漏記'); return; }
-          UI.confirm('差額 ' + U.fmtMoney(Math.abs(diff)),
+          const absDiff = Math.abs(diff);
+          UI.confirm('差額 ' + U.fmtMoney(absDiff),
             diff > 0 ? '實際餘額比記錄多，可能漏記了收入或支出記多了。要建立一筆校正記錄嗎？'
                      : '實際餘額比記錄少，可能漏記了支出。要建立一筆校正記錄嗎？',
             function () {
               Data.addTxn({
                 type: diff > 0 ? 'income' : 'expense',
-                amount: Math.abs(diff), hkd: Math.abs(diff), date: U.today(),
+                amount: U.round2(absDiff / rate),
+                currency: cur,
+                rate: rate,
+                hkd: absDiff,
+                date: U.today(),
                 categoryId: diff > 0 ? 'i_other' : 'c_other',
                 walletId: wid, note: '餘額校正'
               });

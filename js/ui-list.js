@@ -10,7 +10,7 @@
   function matches(t) {
     const q = UI.state.listQuery.trim().toLowerCase();
     if (UI.state.listCat && t.categoryId !== UI.state.listCat) return false;
-    if (UI.state.listWallet && t.walletId !== UI.state.listWallet) return false;
+    if (UI.state.listWallet && t.walletId !== UI.state.listWallet && t.toWalletId !== UI.state.listWallet) return false;
     if (UI.state.listType && t.type !== UI.state.listType) return false;
     if (!q) return true;
     const c = Data.category(t.categoryId);
@@ -245,13 +245,28 @@
         const amt = parseFloat(root.querySelector('#eAmt').value);
         if (!amt || amt <= 0) { UI.toast('金額不正確'); return; }
         const type = typeSel.value;
+        const wid = root.querySelector('#eWal').value;
+        const toWid = type === 'transfer' ? root.querySelector('#eTo').value : '';
+        if (type === 'transfer' && wid === toWid) {
+          UI.toast('轉出與轉入錢包不可相同');
+          return;
+        }
+        let cur = t.currency || 'HKD';
+        let rate = t.rate || 1;
+        if (wid !== t.walletId) {
+          cur = Data.wallet(wid).currency || 'HKD';
+          const rates = (Store.get().settings && Store.get().settings.rates) || {};
+          rate = cur === 'HKD' ? 1 : (Number(rates[cur]) || 1);
+        }
         const patch = {
           type: type,
           amount: amt,
-          hkd: U.round2(amt * (t.rate || 1)),
+          currency: cur,
+          rate: rate,
+          hkd: U.round2(amt * rate),
           date: root.querySelector('#eDate').value || t.date,
-          walletId: root.querySelector('#eWal').value,
-          toWalletId: type === 'transfer' ? root.querySelector('#eTo').value : '',
+          walletId: wid,
+          toWalletId: toWid,
           note: root.querySelector('#eNote').value.trim(),
           tags: root.querySelector('#eTag').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
         };

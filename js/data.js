@@ -42,6 +42,12 @@
     return String(Math.round(n));
   }
   function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function rateOf(cur) {
+    const c = cur || 'HKD';
+    if (c === 'HKD') return 1;
+    const rates = (DB && DB.settings && DB.settings.rates) || {};
+    return Number(rates[c]) || 1;
+  }
   function monthLabel(ym) {
     const [y, m] = ym.split('-');
     return y + ' 年 ' + Number(m) + ' 月';
@@ -359,14 +365,21 @@
           const tid = 'rc_' + r.id + '_' + nextYm;
           const exists = DB.txns.some(function (t) { return t && t.id === tid; });
           if (!exists) {
+            const wid = r.walletId || 'w_octopus';
+            const w = Data.wallet(wid);
+            const wCur = w.currency || 'HKD';
+            const wRate = rateOf(wCur);
+            const amt = Number(r.amount) || 0;
             Data.addTxn({
               id: tid,
               type: 'expense',
-              amount: Number(r.amount) || 0,
-              hkd: Number(r.amount) || 0,
+              amount: amt,
+              currency: wCur,
+              rate: wRate,
+              hkd: round2(amt * wRate),
               date: nextYm + '-' + pad2(day),
               categoryId: r.categoryId || 'c_other',
-              walletId: r.walletId || 'w_octopus',
+              walletId: wid,
               note: r.name || '週期性支出',
               tags: ['週期']
             });
@@ -432,7 +445,7 @@
     /* 錢包餘額（以某日之前的全部記錄計算） */
     walletBalance: function (walletId, uptoDate) {
       const w = Data.wallet(walletId);
-      let bal = Number(w.opening) || 0;
+      let bal = (Number(w.opening) || 0) * rateOf(w.currency);
       Data.txns().forEach(function (t) {
         if (uptoDate && t.date > uptoDate) return;
         if (t.type === 'income' && t.walletId === walletId) bal += t.hkd;
@@ -581,7 +594,10 @@
         [/轉數快|fps/i, 'w_fps'], [/tap\s*&\s*go/i, 'w_tapngo'], [/雲閃付|unionpay/i, 'w_unionpay'],
         [/中銀|boc/i, 'w_boc'], [/匯豐|hsbc/i, 'w_hsbc'], [/恒生|hang\s*seng/i, 'w_hangsen'], [/mox/i, 'w_mox'], [/za\s*bank/i, 'w_za']];
       for (let i = 0; i < alias.length; i++) {
-        if (alias[i][0].test(src)) { const id = alias[i][1]; if (Data.wallet(id).id === id) { res.walletId = id; break; } }
+        if (alias[i][0].test(src)) {
+          const id = alias[i][1];
+          if (wallets.some(function (w) { return w.id === id; })) { res.walletId = id; break; }
+        }
       }
     }
 
